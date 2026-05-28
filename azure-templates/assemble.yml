@@ -1,0 +1,129 @@
+parameters:
+  - name: releaseArtifacts
+    type: object
+  - name: environments
+    type: object
+
+jobs:
+  - ${{ each releaseArtifact in parameters.releaseArtifacts}}:
+      - ${{ if containsValue(parameters.environments, releaseArtifact.id) }}:
+          - job: ${{ releaseArtifact.gradleCommand }}Assemble
+            displayName: 'Assemble ${{ releaseArtifact.file }}'
+            steps:
+              - checkout: self
+              - script: |
+                  set JAVA_HOME="C:\Program Files\Microsoft\jdk-17.0.14.7-hotspot"
+                  set PATH=%JAVA_HOME%\bin;%PATH%
+                  echo ##vso[task.setvariable variable=JAVA_HOME]%JAVA_HOME%
+                  echo "Using Java Home: %JAVA_HOME%"
+                displayName: 'Set JAVA_HOME Manually'
+
+              - script: |
+                  java -version
+                displayName: 'Verify Java Version'
+
+              - script: |
+                  mkdir "$(Build.ArtifactStagingDirectory)\aabsAndApks"
+                  mkdir "$(Build.ArtifactStagingDirectory)\mapping"
+                displayName: 'Create staging directories'
+
+              - task: Cache@2
+                inputs:
+                  key: 'gradleDistro | "$(Agent.OS)" | ./gradle/wrapper/gradle-wrapper.properties'
+                  path: $(GRADLE_USER_HOME)\wrapper\dists
+                displayName: 'Configure gradle distribution caching'
+
+              #All gradle files needed (gradle.properties, gradlew, gradlew.bat, gradle-wrapper.jar etc..)
+              - bash: |
+                  #!/bin/bash
+                  echo "sdk.dir=$(AndroidSDK)" > local.properties
+                  echo "========== local.properties CONTENT =========="
+                  cat local.properties
+                displayName: 'Generate local.properties'
+
+              - task: DownloadSecureFile@1
+                name: keystore
+                displayName: 'Download release keystore'
+                inputs:
+                  secureFile: 'androidKeystore'
+
+              - script: |
+                  :: If keystore file is missing, manually find it
+                  if not exist "%keystore.secureFilePath%" (
+                    echo "WARNING: Keystore file was not downloaded to expected path!"
+
+                  :: Enhanced search for keystore file in temp folder and set the path
+                  for /f "delims=" %%i in ('dir /b /s C:\AzureAgent\_work\_temp\androidKeystore 2^>nul') do (
+                    set keystorePath=%%i
+                  )
+
+                  if not defined keystorePath (
+                    echo "ERROR: Keystore file was not found in any temp location!"
+                    exit 1
+                  ) else (
+                    echo "Keystore file manually located at: %keystorePath%"
+                    echo ##vso[task.setvariable variable=keystorePath;isOutput=true]%keystorePath%
+                  )
+                  ) else (
+                  set keystorePath=%keystore.secureFilePath%
+                    echo "Keystore path confirmed: %keystorePath%"
+                  )
+
+                  if not exist "keys" mkdir keys
+                  move /Y "%keystorePath%" "keys\keystore"
+                  echo "========== LISTING TARGET FOLDER =========="
+                  dir "keys"
+                displayName: 'Install keystore'
+
+              # If environment is prod, we build an AAB
+              - ${{ if eq(releaseArtifact.id, 'prod') }}:
+                  - script: gradlew.bat :app:${{ releaseArtifact.gradleCommand }}
+                    displayName: '${{ releaseArtifact.gradleCommand }}'
+                    env:
+                      KEYSTORE_PASSWORD: $(keystore_password)
+                      KEYSTORE_ALIAS: $(key_alias)
+                      KEYSTORE_ALIAS_PASSWORD: $(key_password)
+
+                  - script: |
+                      if exist "$(Build.SourcesDirectory)\app\build\outputs\bundle\${{ releaseArtifact.buildPathName }}\${{ releaseArtifact.file }}.aab" (
+                        move /Y "$(Build.SourcesDirectory)\app\build\outputs\bundle\${{ releaseArtifact.buildPathName }}\${{ releaseArtifact.file }}.aab" "$(Build.ArtifactStagingDirectory)\aabsAndApks\${{ releaseArtifact.file }}.aab"
+                      )
+                      
+                      if exist "$(Build.SourcesDirectory)\app\build\outputs\mapping\${{ releaseArtifact.buildPathName }}\mapping.txt" (
+                        move /Y "$(Build.SourcesDirectory)\app\build\outputs\mapping\${{ releaseArtifact.buildPathName }}\mapping.txt" "$(Build.ArtifactStagingDirectory)\mapping\${{ releaseArtifact.file }}-mapping.txt"
+                      )
+                    displayName: 'Move ${{ releaseArtifact.file }} to staging directory'
+
+              # If environment is not prod, we build an APK
+              - ${{ else }}:
+                  - script: gradlew.bat ${{ releaseArtifact.gradleCommand }}
+                    displayName: '${{ releaseArtifact.gradleCommand }}'
+                    env:
+                      KEYSTORE_PASSWORD: $(keystore_password)
+                      KEYSTORE_ALIAS: $(key_alias)
+                      KEYSTORE_ALIAS_PASSWORD: $(key_password)
+
+                  - script: |
+                      if exist "$(Build.SourcesDirectory)\app\build\outputs\apk\${{ releaseArtifact.buildPathName }}\release\${{ releaseArtifact.file }}.apk" (
+                        move /Y "$(Build.SourcesDirectory)\app\build\outputs\apk\${{ releaseArtifact.buildPathName }}\release\${{ releaseArtifact.file }}.apk" "$(Build.ArtifactStagingDirectory)\aabsAndApks\${{ releaseArtifact.file }}.apk"
+                      )
+                      
+                      if exist "$(Build.SourcesDirectory)\app\build\outputs\mapping\${{ releaseArtifact.buildPathName }}Release\mapping.txt" (
+                        move /Y "$(Build.SourcesDirectory)\app\build\outputs\mapping\${{ releaseArtifact.buildPathName }}Release\mapping.txt" "$(Build.ArtifactStagingDirectory)\mapping\${{ releaseArtifact.file }}-mapping.txt"
+                      )
+                    displayName: 'Move ${{ releaseArtifact.file }} to staging directory'
+
+              - task: PublishBuildArtifacts@1
+                displayName: 'Publish Android Release Artifacts (AABs and APKs)'
+                inputs:
+                  pathToPublish: '$(Build.ArtifactStagingDirectory)\aabsAndApks'
+                  artifactName: aabsAndApks
+              - task: PublishBuildArtifacts@1
+                displayName: 'Publish mapping files'
+                inputs:
+                  pathToPublish: '$(Build.ArtifactStagingDirectory)\mapping'
+                  artifactName: mapping
+
+              # Stop Gradle daemon
+              - script: gradlew.bat --stop
+                displayName: 'Stop Gradle daemon'

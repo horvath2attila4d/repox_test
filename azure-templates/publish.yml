@@ -1,0 +1,50 @@
+parameters:
+  - name: releaseArtifacts
+    type: object
+  - name: environments
+    type: object
+  - name: firebaseTesterGroups
+    type: object
+
+jobs:
+  - job: FirebasePublish
+    displayName: 'Publish to Firebase'
+    steps:
+      - task: NodeTool@0
+        displayName: 'Install Node.js'
+        inputs:
+          versionSpec: '22.x'
+
+      - task: PowerShell@2
+        displayName: 'Install Firebase CLI'
+        inputs:
+          targetType: 'inline'
+          script: |
+            Write-Host "Installing Firebase CLI globally..."
+            npm install -g firebase-tools
+
+      - task: DownloadBuildArtifacts@1
+        displayName: 'Download AABs and APKs'
+        inputs:
+          buildType: current
+          artifactName: aabsAndApks
+
+      - ${{ each releaseArtifact in parameters.releaseArtifacts }}:
+          - ${{ if containsValue(parameters.environments, releaseArtifact.id) }}:
+              - ${{ if ne(releaseArtifact.firebaseAppId, '') }}:
+                  - task: PowerShell@2
+                    displayName: 'Distribute ${{ releaseArtifact.file }} on Firebase'
+                    inputs:
+                      targetType: 'inline'
+                      script: |
+                        Write-Host "Uploading ${{ releaseArtifact.file }} to Firebase..."
+                        # Set the path to the service account file
+                        #$env:GOOGLE_APPLICATION_CREDENTIALS = "$(Pipeline.Workspace)\service-account.json"
+                        
+                        firebase appdistribution:distribute `
+                        "$(Build.ArtifactStagingDirectory)\aabsAndApks\${{ releaseArtifact.file }}.${{ releaseArtifact.extension }}" `
+                        --app ${{ releaseArtifact.firebaseAppId }} `
+                        --token "$(firebase_token)" `
+                        --release-notes "Pipeline Build: $(Build.BuildNumber) from $(Build.SourceBranch)" `
+                        --groups ${{ join(',', parameters.firebaseTesterGroups) }} `
+                        --debug

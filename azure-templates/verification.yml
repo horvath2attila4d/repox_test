@@ -1,0 +1,261 @@
+parameters:
+  - name: allModules
+    type: object
+  - name: detektModules
+    type: object
+  - name: unitTestModules
+    type: object
+  - name: linting
+    type: boolean
+  - name: unitTests
+    type: boolean
+
+jobs:
+  - job: Linting
+    displayName: 'Linting'
+    condition: ${{ eq(parameters.linting, 'true') }}
+    steps:
+      - checkout: self
+      - script: |
+          set JAVA_HOME="C:\Program Files\Microsoft\jdk-17.0.14.7-hotspot"
+          set PATH=%JAVA_HOME%\bin;%PATH%
+          echo ##vso[task.setvariable variable=JAVA_HOME]%JAVA_HOME%
+          echo "Using Java Home: %JAVA_HOME%"
+        displayName: 'Set JAVA_HOME Manually'
+
+      - script: |
+          java -version
+        displayName: 'Verify Java Version'
+      - script: |
+          mkdir "$(Build.ArtifactStagingDirectory)\reports\lint"
+          mkdir "$(Build.ArtifactStagingDirectory)\reports\detekt"
+        displayName: 'Create staging directories'
+      - task: Cache@2
+        inputs:
+          key: 'gradleDistro | "$(Agent.OS)" | ./gradle/wrapper/gradle-wrapper.properties'
+          path: $(GRADLE_USER_HOME)\wrapper\dists
+        displayName: 'Configure gradle distribution caching'
+
+      #All gradle files needed (gradle.properties, gradlew, gradlew.bat, gradle-wrapper.jar etc..)
+      - bash: |
+          #!/bin/bash
+          echo "sdk.dir=$(AndroidSDK)" > local.properties
+          echo "========== local.properties CONTENT =========="
+          cat local.properties
+        displayName: 'Generate local.properties'
+      #
+      # Lint
+      #
+      - script: |
+          gradlew.bat :app:lintFat2MockDebug
+        displayName: 'Lint :app'
+
+      - script: |
+          if not exist "$(Build.ArtifactStagingDirectory)\reports\lint" mkdir "$(Build.ArtifactStagingDirectory)\reports\lint"
+          robocopy "$(Build.SourcesDirectory)\app\build\reports" "$(Build.ArtifactStagingDirectory)\reports\lint" lint-results-fat2MockDebug.html lint-results-fat2MockDebug.xml /MOV /B /NFL /NDL /LOG:"$(Build.ArtifactStagingDirectory)\robocopy-lint-app.log"
+          powershell -Command "(Get-Content $(Build.ArtifactStagingDirectory)\reports\lint\lint-results-app.xml) -replace 'message=\"(.*)\"', '##vso[task.logissue type=warning]$1' | Set-Content $(Build.ArtifactStagingDirectory)\reports\lint\lint-results-app.xml"
+          type "$(Build.ArtifactStagingDirectory)\robocopy-lint-app.log"
+        displayName: 'Lint copy :app lint reports'
+
+      - ${{ each module in parameters.allModules }}:
+          - script: |
+              gradlew.bat :${{ module }}:lintDebug
+            displayName: 'Lint :${{ module }}'
+
+      - ${{ each module in parameters.allModules }}:
+          - script: |
+              if not exist "$(Build.ArtifactStagingDirectory)\reports\lint" mkdir "$(Build.ArtifactStagingDirectory)\reports\lint"
+              robocopy "$(Build.SourcesDirectory)\${{ module }}\build\reports" "$(Build.ArtifactStagingDirectory)\reports\lint" lint-results-debug.html lint-results-debug.xml /MOV /B /NFL /NDL /LOG:"$(Build.ArtifactStagingDirectory)\robocopy-lint-${{ module }}.log"
+              powershell -Command "(Get-Content $(Build.ArtifactStagingDirectory)\reports\lint\lint-results-${{ module }}.xml) -replace 'message=\"(.*)\"', '##vso[task.logissue type=warning]$1' | Set-Content $(Build.ArtifactStagingDirectory)\reports\lint\lint-results-${{ module }}.xml"
+              type "$(Build.ArtifactStagingDirectory)\robocopy-lint-${{ module }}.log"
+            displayName: 'Lint copy reports:${{ module }}'
+
+      - script: |
+          echo "Checking if Lint Reports Exist..."
+          dir "$(Build.ArtifactStagingDirectory)\reports\lint"
+        displayName: 'List Lint Reports Before Publishing'
+
+      - script: |
+          echo ##vso[task.setvariable variable=lintWorkspaceDir;isOutput=true]$(Pipeline.Workspace)
+        displayName: 'Save workspace directory'
+
+      - task: PublishBuildArtifacts@1
+        displayName: 'Publish Lint reports'
+        inputs:
+          pathtoPublish: '$(Build.ArtifactStagingDirectory)\reports\lint\'
+          artifactName: 'lint'
+      #
+      # Detekt
+      #
+      - script: |
+          gradlew.bat :app:detekt
+        displayName: 'Detekt for :app'
+
+      - script: |
+          if not exist "$(Build.ArtifactStagingDirectory)\reports\detekt" mkdir "$(Build.ArtifactStagingDirectory)\reports\detekt"
+          if exist "$(Build.SourcesDirectory)\build\reports\detekt\detekt.html" (
+                move /Y "$(Build.SourcesDirectory)\build\reports\detekt\detekt.html" "$(Build.ArtifactStagingDirectory)\reports\detekt\detekt-app.html"
+          )
+
+          if exist "$(Build.SourcesDirectory)\build\reports\detekt\detekt.xml" (
+            move /Y "$(Build.SourcesDirectory)\build\reports\detekt\detekt.xml" "$(Build.ArtifactStagingDirectory)\reports\detekt\detekt-app.xml"
+          )
+        displayName: 'Detekt copy :app reports'
+
+      - ${{ each module in parameters.detektModules }}:
+          - script: |
+              gradlew.bat :${{ module }}:detekt
+            displayName: 'Detekt for :${{ module }}'
+
+      - script: |
+          dir "$(Build.SourcesDirectory)\build\reports\detekt"
+        displayName: 'Check Detekt Report Files Before Copying'
+
+      - ${{ each module in parameters.detektModules }}:
+          - script: |
+              if not exist "$(Build.ArtifactStagingDirectory)\reports\detekt" mkdir "$(Build.ArtifactStagingDirectory)\reports\detekt"
+              if exist "$(Build.SourcesDirectory)\build\reports\detekt\detekt.html" (
+                move /Y "$(Build.SourcesDirectory)\build\reports\detekt\detekt.html" "$(Build.ArtifactStagingDirectory)\reports\detekt\detekt-${{ module }}.html"
+              )
+
+              if exist "$(Build.SourcesDirectory)\build\reports\detekt\detekt.xml" (
+                move /Y "$(Build.SourcesDirectory)\build\reports\detekt\detekt.xml" "$(Build.ArtifactStagingDirectory)\reports\detekt\detekt-${{ module }}.xml"
+              )
+            displayName: 'Detekt copy reports:${{ module }}'
+
+      - script: |
+          echo "Checking if Detekt Reports Exist..."
+          dir "$(Build.ArtifactStagingDirectory)\reports\detekt"
+        displayName: 'List Detekt Reports Before Publishing'
+
+      - task: PublishBuildArtifacts@1
+        displayName: 'Publish Detekt reports'
+        inputs:
+          pathtoPublish: '$(Build.ArtifactStagingDirectory)\reports\detekt\'
+          artifactName: 'detekt'
+
+      # Stop the Gradle daemon to ensure no files are left open (impacting the save cache operation later)
+      - script: gradlew.bat --stop
+        displayName: 'Stop Gradle daemon'
+
+  - job: UnitTests
+    condition: ${{ eq(parameters.unitTests, 'true') }}
+    displayName: 'Unit tests and coverage'
+    steps:
+      - checkout: self
+      - script: mkdir "$(Build.ArtifactStagingDirectory)\jacoco"
+        displayName: 'Create staging directory'
+      - task: Cache@2
+        inputs:
+          key: 'gradleDistro | "$(Agent.OS)" | ./gradle/wrapper/gradle-wrapper.properties'
+          path: $(GRADLE_USER_HOME)\wrapper\dists
+        displayName: 'Configure gradle distribution caching'
+
+      #All gradle files needed (gradle.properties, gradlew, gradlew.bat, gradle-wrapper.jar etc..)
+      - bash: |
+          #!/bin/bash
+          echo "sdk.dir=$(AndroidSDK)" > local.properties
+          echo "========== local.properties CONTENT =========="
+          cat local.properties
+        displayName: 'Generate local.properties'
+
+      # Download robolectric jars to bypass permission exceptions
+      - task: PowerShell@2
+        displayName: 'Download Robolectric JARs'
+        inputs:
+          targetType: 'inline'
+          script: |
+            $robolectricDir = "$(robolectricDir)"
+            $mavenRepoUrl = "$(mavenRepoUrl)"
+            $versions = "$(robolectricVersions)" -split ","
+            
+            # Ensure the directory exists
+            if (!(Test-Path $robolectricDir)) {
+                Write-Host "Creating Robolectric JAR directory: $robolectricDir"
+                New-Item -ItemType Directory -Force -Path $robolectricDir | Out-Null
+            }
+            
+            foreach ($version in $versions) {
+                $version = $version.Trim()
+                $jarFile = "$robolectricDir\android-all-instrumented-$version.jar"
+                if (Test-Path $jarFile) {
+                    Write-Host "$version is already downloaded. Skipping..."
+                } else {
+                    Write-Host "Downloading $version..."
+                    $downloadUrl = "$mavenRepoUrl/$version/android-all-instrumented-$version.jar"
+                    Invoke-WebRequest -Uri $downloadUrl -OutFile $jarFile
+                    Write-Host "Downloaded $version to $jarFile"
+                }
+            }
+            
+            Write-Host "Robolectric JARs are ready in: $robolectricDir"
+
+      # Update settings.gradle and add robolectric.dependency.dir block
+      - task: PowerShell@2
+        displayName: 'Update settings.gradle for Robolectric Dependency Directory'
+        inputs:
+          targetType: 'inline'
+          script: |
+            $gradleFile = "$(Build.SourcesDirectory)\settings.gradle"
+            $block = @"
+            gradle.beforeProject { project ->
+              project.tasks.withType(Test).configureEach {
+                systemProperty "robolectric.dependency.dir", "$(robolectricDir)"
+              }
+            }
+            "@
+            Write-Host "Checking if settings.gradle already contains the block..."
+            if (!(Select-String -Path $gradleFile -Pattern "robolectric.dependency.dir")) {
+              Write-Host "Adding Robolectric dependency block to settings.gradle..."
+              Add-Content -Path $gradleFile -Value "`n$block"
+            } else {
+              Write-Host "Robolectric block already exists. Skipping update."
+            }
+      #
+      # Unit test
+      #
+
+      - script: |
+          gradlew.bat :app:createFat2MockDebugUnitTestCoverageReport ^
+            -Djava.io.tmpdir=$(Agent.TempDirectory) ^
+            --no-daemon
+        displayName: 'Run Unit Tests with Temp Directory'
+        env:
+          TMP: $(Agent.TempDirectory)
+          TEMP: $(Agent.TempDirectory)
+          JAVA_TOOL_OPTIONS: "-Djava.io.tmpdir=$(Agent.TempDirectory) -Drobolectric.tempDirectory=$(Agent.TempDirectory)"
+
+
+      - script: |
+          if not exist "$(Build.ArtifactStagingDirectory)\jacoco" mkdir "$(Build.ArtifactStagingDirectory)\jacoco"
+          robocopy "$(Build.SourcesDirectory)\app\build\reports\coverage\test\fat2Mock\debug" "$(Build.ArtifactStagingDirectory)\jacoco\unitTestReport-app" /E /MOV /IS /IT /NFL /NDL /LOG:"$(Build.ArtifactStagingDirectory)\robocopy-unittest-app.log"
+          type "$(Build.ArtifactStagingDirectory)\robocopy-unittest-app.log"
+        displayName: 'Unit test copy :app report'
+
+      - ${{ each module in parameters.unitTestModules }}:
+          - script: |
+              gradlew.bat :${{ module }}:createDebugUnitTestCoverageReport ^
+                -Djava.io.tmpdir=$(Agent.TempDirectory) ^
+                --no-daemon
+            displayName: 'Unit tests for :${{ module }}'
+            env:
+              TMP: $(Agent.TempDirectory)
+              TEMP: $(Agent.TempDirectory)
+              JAVA_TOOL_OPTIONS: "-Djava.io.tmpdir=$(Agent.TempDirectory) -Drobolectric.tempDirectory=$(Agent.TempDirectory)"
+
+      - ${{ each module in parameters.unitTestModules }}:
+          - script: |
+              if not exist "$(Build.ArtifactStagingDirectory)\jacoco" mkdir "$(Build.ArtifactStagingDirectory)\jacoco"
+              robocopy "$(Build.SourcesDirectory)\${{ module }}\build\reports\coverage\test\debug" "$(Build.ArtifactStagingDirectory)\jacoco\unitTestReport-${{ module }}" /E /MOV /IS /IT /NFL /NDL /LOG:"$(Build.ArtifactStagingDirectory)\robocopy-unittest-${{ module }}.log"
+              type "$(Build.ArtifactStagingDirectory)\robocopy-unittest-${{ module }}.log"
+            displayName: 'Unit tests copy reports :${{ module }}'
+
+      - task: PublishBuildArtifacts@1
+        displayName: 'Publish Unit test reports'
+        inputs:
+          pathtoPublish: '$(Build.ArtifactStagingDirectory)\jacoco\'
+          artifactName: 'unitTestReport'
+
+      # Stop Gradle daemon
+      - script: gradlew.bat --stop
+        displayName: 'Stop Gradle daemon'

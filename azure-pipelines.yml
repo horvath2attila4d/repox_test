@@ -1,0 +1,201 @@
+pool: AndroidPool
+trigger: none
+
+variables:
+  - name: appIdPath
+    value: template/android
+  - name: GRADLE_USER_HOME
+    value: $(Pipeline.Workspace)/.gradle
+  - name: TeamsMessageTitle
+    value: 'RepoX Android'
+  - group: Pipeline-Secrets
+
+parameters:
+  - name: devEnvironments
+    type: object
+    default:
+      - flavorDevelopment
+  - name: releaseEnvironments
+    type: object
+    default:
+      - flavorTest
+      - flavorProduction
+  - name: linting
+    displayName: Linting
+    type: boolean
+    default: true
+  - name: unitTests
+    displayName: Unit tests
+    type: boolean
+    default: true
+  - name: releaseArtifacts
+    type: object
+    default:
+      - id: flavorTest
+        file: app-flavor-test-release
+        extension: apk
+        gradleCommand: assembleFlavorTestRelease
+        buildPathName: flavorTest
+      - id: flavorProduction
+        file: app-flavor-production-release
+        extension: apk
+        gradleCommand: assembleFlavorProductionRelease
+        buildPathName: flavorProduction
+        firebaseAppId: 1:679055105512:android:197c7e10de25fee028585d
+  - name: modules
+    type: object
+#    default:
+  - name: detektModules
+    type: object
+#    default:
+  - name: unitTestModules
+    type: object
+#    default:
+  - name: firebaseTesterGroups
+    displayName: 'Firebase Tester Groups'
+    type: object
+    default:
+      - internal-testers
+      - client-testers
+
+stages:
+  - stage: Verification
+    jobs:
+      - job: Init
+        displayName: 'Environment variables initialization'
+        steps:
+          - checkout: self
+            fetchDepth: 0
+
+          - script: |
+              set JAVA_HOME="C:\Program Files\Microsoft\jdk-17.0.14.7-hotspot"
+              set PATH=%JAVA_HOME%\bin;%PATH%
+              echo ##vso[task.setvariable variable=JAVA_HOME]%JAVA_HOME%
+              echo "Using Java Home: %JAVA_HOME%"
+            displayName: 'Set JAVA_HOME Manually'
+
+          - script: |
+              java -version
+            displayName: 'Verify Java Version'
+
+          - task: Cache@2
+            inputs:
+              key: 'gradleDistro | "$(Agent.OS)" | ./gradle/wrapper/gradle-wrapper.properties'
+              path: $(GRADLE_USER_HOME)\wrapper\dists
+            displayName: 'Configure gradle distribution caching'
+          - script: |
+              for /f %%i in ('git rev-list HEAD --count') do echo ##vso[task.setvariable variable=buildNumber]%%i
+              for /f %%i in ('gradlew.bat -q :app:printVersionName') do echo ##vso[task.setvariable variable=versionNumber]%%i
+            name: setBuildVariables
+            displayName: 'Set initial build variables'
+
+          - script: |
+              echo "buildNumber is %buildNumber%"
+              echo "versionNumber is %versionNumber%"
+            displayName: 'Print initialized variables'
+
+          - script: |
+              echo ##[error]buildNumber or versionNumber was not set! Check logs.
+              exit 1
+            displayName: 'Fail pipeline on missing variables'
+            condition: or(eq(variables['buildNumber'], ''), eq(variables['versionNumber'], ''))
+
+          - script: gradlew.bat --stop
+            displayName: 'Stop gradlew daemon'
+
+          #All gradle files needed (gradle.properties, gradlew, gradlew.bat, gradle-wrapper.jar etc..)
+          - bash: |
+              #!/bin/bash
+              echo "sdk.dir=$(AndroidSDK)" > local.properties
+              echo "========== local.properties CONTENT =========="
+              cat local.properties
+            displayName: 'Generate local.properties'
+
+      # Lint, Detect, Unit tests
+      - template: azure-templates/verification.yml
+        parameters:
+          allModules: ${{ parameters.modules }}
+          detektModules: ${{ parameters.detektModules }}
+          unitTestModules: ${{ parameters.unitTestModules }}
+          linting: ${{ parameters.linting }}
+          unitTests: ${{ parameters.unitTests }}
+
+  - stage: Assemble
+    dependsOn: Verification
+    jobs:
+      - template: azure-templates/assemble.yml
+        parameters:
+          releaseArtifacts: ${{ parameters.releaseArtifacts }}
+          environments: ${{ parameters.devEnvironments }}
+      - template: azure-templates/assemble.yml
+        parameters:
+          releaseArtifacts: ${{ parameters.releaseArtifacts }}
+          environments: ${{ parameters.releaseEnvironments }}
+  - stage: Publish
+    displayName: 'Publish AABs and APKs'
+    dependsOn:
+      - Verification
+      - Assemble
+    jobs:
+      - template: azure-templates/publish.yml
+        parameters:
+          releaseArtifacts: ${{ parameters.releaseArtifacts }}
+          firebaseTesterGroups: ${{ parameters.firebaseTesterGroups }}
+          environments:
+            - ${{ parameters.devEnvironments }}
+            - ${{ parameters.releaseEnvironments }}
+
+      - stage: TeamsNotification
+        displayName: 'Send Teams Notification'
+        dependsOn: Publish
+        condition: always()  # Ensure it runs even if Publish fails
+        jobs:
+          - job: SendTeamsMessage
+            displayName: 'Notify Teams Channel'
+            steps:
+              - task: O365PostMessageBuild@0
+                displayName: 'Notify Teams - Success'
+                condition: succeeded()
+                inputs:
+                  url: '$(TeamsWebhookURL)'
+                  title: '$(TeamsMessageTitle)'
+                  text: 'Új teszt verzió került kiadásra: ($(buildNumber), $(ReleaseNotes))'
+                  linkText: 'Részletek'
+                  themeColor: '#00cc00'
+
+              - task: O365PostMessageBuild@0
+                displayName: 'Notify Teams - Failure'
+                condition: failed()
+                inputs:
+                  url: '$(TeamsWebhookURL)'
+                  title: '$(TeamsMessageTitle)'
+                  text: 'A verzió kiadása közben hiba történt! ($(buildNumber), $(ReleaseNotes))'
+                  linkText: 'Részletek'
+                  themeColor: '#ff0000'
+
+              - task: O365PostMessageBuild@0
+                displayName: 'Notify Teams - Canceled'
+
+                inputs:
+                  url: '$(TeamsWebhookURL)'
+                  title: '$(TeamsMessageTitle)'
+                  text: 'A verzió kiadása meg lett állítva! ($(buildNumber), $(ReleaseNotes))'
+                  linkText: 'Részletek'
+                  themeColor: '#9e9e9e'
+
+
+
+  - stage: Cleanup
+    displayName: 'Cleanup'
+    condition: always()
+    jobs:
+      - job: Cleanup
+        displayName: 'Clear Agent Directories'
+        steps:
+          - task: DeleteFiles@1
+            displayName: 'Clear agent binaries directory'
+            inputs:
+              SourceFolder: '$(Build.BinariesDirectory)'
+              Contents: '**'
+            condition: always()
+

@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright 2025 4DSOFT
+
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+
+          http://www.apache.org/licenses/LICENSE-2.0
+
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License.
+-->
+<resources>
+    <string name="app_name">RepoX</string>
+
+    <!-- Connection status -->
+    <string name="not_connected">⚠️ You aren\'t connected to the internet</string>
+
+    <!-- Loading messages -->
+    <string name="default_loading_message">Loading…</string>
+
+    <!-- Field validation errors -->
+    <string name="default_error_message_invalid_date">This field is not valid.</string>
+    <string name="default_error_message_invalid_email">Please enter a valid e-mail address.</string>
+    <string name="default_error_message_min_length">This field is too short.</string>
+    <string name="default_error_message_max_length">This field is too long.</string>
+    <string name="default_error_message_not_empty">This field should not be empty.</string>
+    <string name="default_error_message_match">This field does not match.</string>
+    <string name="default_error_message_phone_number">Please enter a valid phone number.</string>
+
+    <!-- General errors -->
+    <string name="default_error_message_loading_list_failed">Error occurred while loading the list.</string>
+
+    <!-- API error codes -->
+    <string name="error_unknown">Unknown error occurred</string>
+    <string name="error_invalid_credentials">Email or password is incorrect</string>
+    <string name="error_network_unavailable">Network error occurred</string>
+    <string name="error_server">Server error</string>
+    <string name="error_network_connection">Network error occurred</string>
+    <string name="error_http">HTTP error %d</string>
+    <string name="error_parsing">Failed to parse response</string>
+    <string name="error_api">API error</string>
+    <string name="error_unauthorized">Unauthorized</string>
+    <string name="error_forbidden">Forbidden</string>
+    <string name="error_not_found">Not found</string>
+    <string name="error_timeout">Request timed out</string>
+    <string name="error_field_validation">Validation error</string>
+
+    <!-- API specific error messages -->
+    <string name="error_validation">Validation error occurred</string>
+    <string name="error_business">Business rule violation</string>
+    <string name="error_authentication">Authentication failed</string>
+    <string name="error_authorization">You don\'t have permission to perform this action</string>
+    <string name="error_resource_not_found">The requested resource was not found</string>
+    <string name="error_rate_limit">Too many requests, please try again later</string>
+    <string name="error_server_internal">Internal server error occurred</string>
+
+    <!-- Field-specific error messages -->
+    <string name="field_email_invalid">Please enter a valid email address</string>
+    <string name="field_email_exists">This email is already registered</string>
+    <string name="field_password_too_weak">Password is too weak</string>
+    <string name="field_password_invalid">Password must contain at least 8 characters, including uppercase, lowercase and numbers</string>
+    <string name="field_username_invalid">Username can only contain letters, numbers, and underscores</string>
+    <string name="field_username_exists">This username is already taken</string>
+    <string name="field_resourcid_notexists">The referenced resource does not exist</string>
+    <string name="field_required">This field is required</string>
+    <string name="field_invalid_format">Invalid format</string>
+    <string name="field_invalid_value">Invalid value</string>
+
+
+</resources>
